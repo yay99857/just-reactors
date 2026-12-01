@@ -1,0 +1,206 @@
+JUST REACTORS - RELATORIO DE POLISH (ANTES -> DEPOIS)
+=====================================================
+
+Data: 2026-12-01
+Branch: main
+Commit antigo: 3b325e7 (Just Reactors 1.2.0)
+Commits novos: 559d5f1 (correcoes + testes) e 45c982a (CI)
+Ambiente: Linux, Temurin JDK 25.0.5.1, Gradle 9.2.1, NeoForge 26.3.0.118
+
+Objetivo deste relatorio: registrar, em texto, o estado antes e depois do
+polish pass, com os resultados dos testes e os caminhos das screenshots.
+Nenhuma feature nova foi adicionada; o foco foi confiabilidade.
+
+
+1. O QUE ESTAVA QUEBRADO (ANTES)
+--------------------------------
+
+1.1 GameTest vermelho
+Comando: ./gradlew runGameTestServer
+Resultado: 30 testes, 1 falhando.
+
+  [Server thread/ERROR] justreactors:demo_setup_closed_loop_turbine failed
+  Expected demo turbine RPM > 100, got: 50.82414012552097 on tick 60
+  1 required tests failed :(
+  BUILD FAILED
+
+Causa: o demo enchia a turbina com apenas 8.000 mB de vapor e dependia do
+Voltaic Dynamics para o loop fechado. Em um checkout limpo o Voltaic nao
+esta instalado, a turbina consome os 8.000 mB em 4 ticks e as 16 bobinas
+drenam a energia do rotor; o RPM cai para 50,8 no tick 60.
+
+1.2 gradlew sem permissao de execucao
+git ls-files -s gradlew mostrava 100644. Em Linux/macOS, ./gradlew falhava
+com "Permission denied"; o README instrui exatamente ./gradlew.
+
+1.3 Redstone podia ficar preso
+Os ports de redstone guardavam lastInputSignal apenas em memoria. Depois de
+recarregar um chunk, um sinal 0 nao era considerado mudanca e um reator
+salvo como ativo podia continuar ligado mesmo com a alavanca desligada.
+Faltava tambem ressincronizar ao colocar o port e ao liga-lo ao controller.
+
+1.4 IO slotless furava os slots
+Os handlers de automacao do access port e do reprocessador sobrescreviam
+apenas insert/extract com indice. A API slotless do NeoForge era delegada
+direto ao inventario interno, permitindo que um pipe extraisse combustivel
+do slot de entrada (e cyanite do reprocessador).
+
+1.5 Vapor sem orcamento de calor
+Em reatores ativos grandes, a curva de reatividade pedia mais vapor do que
+o calor disponivel conseguia ferver. heatUsed era limitado, mas a quantidade
+de vapor nao; acima de ~435 blocos de fuel rod isso criava vapor de graca.
+
+1.6 Turbina com visual/estado velho
+Ao mudar uma estrutura ja montada sem desmonta-la (por exemplo trocar uma
+casing), tryAssemble nao reaplicava trim, SPINNING nem os links das partes.
+
+
+2. O QUE MUDOU (DEPOIS)
+-----------------------
+
+2.1 Teste do demo autossuficiente
+DemoSetup agora enche o tanque da turbina ate a capacidade (32.000 mB) em
+vez de 8.000 mB. O teste deixa de depender do Voltaic para validar o RPM.
+Arquivo: src/main/java/com/justreactors/demo/DemoSetup.java
+
+2.2 Redstone confiavel
+- lastInputSignal agora e salvo/carregado.
+- resyncInput() le o sinal atual e o forca no controller.
+- O resync acontece em onPlace e quando o controller liga o port
+  (setControllerPos), sem sobrescrever um toggle manual a cada tick.
+Arquivos: ReactorRedstonePortBlockEntity, TurbineRedstonePortBlockEntity,
+ReactorRedstonePortBlock, TurbineRedstonePortBlock.
+
+2.3 IO slotless correto
+Os dois handlers agora sobrescrevem tambem insert(resource, amount, tx) e
+extract(resource, amount, tx), roteando para o slot permitido.
+Arquivos: ReactorAccessPortBlockEntity, CyaniteReprocessorBlockEntity.
+
+2.4 Vapor limitado pelo calor
+potentialSteam = min(maxSteamByHeat, curvaDeReatividade), com
+maxSteamByHeat = boilableExcess / STEAM_HEAT_PER_MB.
+Arquivo: src/main/java/com/justreactors/reactor/ReactorSimulation.java
+
+2.5 Turbina reaplica estado
+tryAssemble detecta mudanca de estrutura, desliga links antigos, reseta o
+trim antigo, reaplica o novo e reconfigura SPINNING.
+Arquivo: turbine/blockentity/TurbineControllerBlockEntity.java
+
+2.6 Testes de regressao adicionados
+- redstone_port_resyncs_input
+- automation_slotless_io_respects_slots
+- active_steam_respects_heat_budget
+Arquivo: src/main/java/com/justreactors/gametest/ReactorGameTests.java
+
+2.7 CI e gradlew
+- gradlew agora e 100755 no Git.
+- .github/workflows/ci.yml roda build, runData (checando diff) e
+  runGameTestServer em push/PR.
+
+
+3. TESTES ANTES
+---------------
+
+Comando: ./gradlew runGameTestServer
+Saida relevante:
+
+  ========= 30 GAME TESTS COMPLETE IN 2.958 s ======================
+  justreactors:demo_setup_closed_loop_turbine failed
+  Expected demo turbine RPM > 100, got: 50.82414012552097 on tick 60
+  1 required tests failed :(
+  BUILD FAILED in 2m 22s
+
+Log completo local: build/gametest.log
+
+
+4. TESTES DEPOIS
+----------------
+
+Comando: ./gradlew runGameTestServer (duas execucoes)
+
+  Execucao 1:
+  ========= 33 GAME TESTS COMPLETE IN 8.149 s ======================
+  All 33 required tests passed :)
+  BUILD SUCCESSFUL in 46s
+
+  Execucao 2:
+  ========= 33 GAME TESTS COMPLETE IN 14.13 s ======================
+  All 33 required tests passed :)
+  BUILD SUCCESSFUL in 49s
+
+Comando: ./gradlew build
+  BUILD SUCCESSFUL in 8s
+
+Comando: ./gradlew runData
+  BUILD SUCCESSFUL in 18s
+  HashCache: written: 0
+  git diff -- src/generated/resources: vazio
+
+Logs completos locais:
+  build/gametest-new.log
+  build/gametest-second.log
+  build/final-build.log
+  build/rundata.log
+
+
+5. SCREENSHOTS
+--------------
+
+As telas sao um smoke test visual: o polish nao muda o layout de proposito,
+apenas a confiabilidade por tras. As imagens novas foram geradas com:
+
+  ./gradlew runShots -PuiShots=true   (interfaces)
+  ./gradlew runShots                  (mundo + interfaces)
+
+ANTES (ja existentes no repositorio, commit 3b325e7):
+  docs/screenshots/reactor_controller.png
+  docs/screenshots/turbine_controller.png
+  docs/screenshots/overview.png
+
+DEPOIS (geradas nesta sessao, build 559d5f1):
+  docs/screenshots/after/reactor_controller.png
+  docs/screenshots/after/turbine_controller.png
+  docs/screenshots/after/reactor_redstone_port.png
+  docs/screenshots/after/turbine_redstone_port.png
+  docs/screenshots/after/overview.jpg
+  docs/screenshots/after/overview_before_after.jpg  (ANTES | DEPOIS)
+
+Observacao: a screenshot antiga do controller inclui o sidebar do JEI e um
+estado de reactor diferente; a nova e a mesma GUI sem o sidebar. O objetivo
+e confirmar que a tela continua renderizando e funcional, nao comparar
+pixels de um redesign.
+
+
+6. CI
+-----
+
+Workflow: .github/workflows/ci.yml
+Run inicial: 46580685208 (commit 45c982a)
+
+O GitHub Actions nao executou os jobs: o check-run foi encerrado em 3s com
+a anotacao "The job was not started because your account is locked due to a
+billing issue." Isso e uma limitacao da conta GitHub, nao uma falha do
+workflow ou do codigo. Quando o billing for regularizado, o workflow roda
+build + datagen + GameTests.
+
+
+7. COMMITS
+----------
+
+559d5f1 Fix reactor automation, steam balance and GameTests
+45c982a Add GitHub Actions build and GameTest CI
+
+Remote: https://github.com/yay99857/just-reactors
+main: 45c982a226d32ea2573e82ca33dbfd2c12b7f4ba
+
+
+8. COMO REPRODUZIR
+------------------
+
+  export JAVA_HOME=/caminho/para/jdk-25
+  ./gradlew build
+  ./gradlew runGameTestServer
+  ./gradlew runData && git diff --exit-code -- src/generated/resources
+  ./gradlew runShots -PuiShots=true
+
+FIM.
