@@ -175,13 +175,13 @@ pixels de um redesign.
 -----
 
 Workflow: .github/workflows/ci.yml
-Run inicial: 46580685208 (commit 45c982a)
+Runs: 46580685208 (45c982a) e 46581629637 (d7857f7)
 
-O GitHub Actions nao executou os jobs: o check-run foi encerrado em 3s com
-a anotacao "The job was not started because your account is locked due to a
-billing issue." Isso e uma limitacao da conta GitHub, nao uma falha do
-workflow ou do codigo. Quando o billing for regularizado, o workflow roda
-build + datagen + GameTests.
+O GitHub Actions nao executou os jobs: os check-runs foram encerrados em
+poucos segundos com a anotacao "The job was not started because your account
+is locked due to a billing issue." Isso e uma limitacao da conta GitHub, nao
+uma falha do workflow ou do codigo. Quando o billing for regularizado, o
+workflow roda build + datagen + GameTests.
 
 
 7. COMMITS
