@@ -17,6 +17,8 @@ import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.Objects;
+
 /**
  * Configurable redstone automation port for Steam Turbines:
  * supports ON/OFF toggle, coil engagement, analog steam flow scaling, and RPM/energy threshold outputs.
@@ -29,6 +31,25 @@ public class TurbineRedstonePortBlockEntity extends TurbinePartBlockEntity imple
 
     public TurbineRedstonePortBlockEntity(BlockPos pos, BlockState state) {
         super(ModBlockEntities.TURBINE_REDSTONE_PORT.get(), pos, state);
+    }
+
+    @Override
+    public void setControllerPos(@Nullable BlockPos controllerPos) {
+        BlockPos previous = getControllerPos();
+        super.setControllerPos(controllerPos);
+        if (!Objects.equals(previous, controllerPos)) resyncInput();
+    }
+
+    /**
+     * Re-reads the current redstone level and forces it through the port. See the reactor port for why
+     * this is needed on load/placement/relink.
+     */
+    public void resyncInput() {
+        if (level == null || level.isClientSide()) return;
+        int signal = Math.max(0, Math.min(15, level.getBestNeighborSignal(worldPosition)));
+        lastInputSignal = -1;
+        onNeighborSignal(signal);
+        if (!mode.isOutput()) updatePoweredState(signal > 0);
     }
 
     public void onRedstoneChanged(boolean powered) {
@@ -180,6 +201,7 @@ public class TurbineRedstonePortBlockEntity extends TurbinePartBlockEntity imple
         super.saveAdditional(output);
         output.putInt("Mode", mode.ordinal());
         output.putInt("Threshold", thresholdPercent);
+        output.putInt("LastInputSignal", lastInputSignal);
     }
 
     @Override
@@ -187,5 +209,6 @@ public class TurbineRedstonePortBlockEntity extends TurbinePartBlockEntity imple
         super.loadAdditional(input);
         this.mode = TurbineRedstonePortMode.byOrdinal(input.getIntOr("Mode", 0));
         this.thresholdPercent = Math.max(0, Math.min(100, input.getIntOr("Threshold", 50)));
+        this.lastInputSignal = Math.max(-1, Math.min(15, input.getIntOr("LastInputSignal", 0)));
     }
 }

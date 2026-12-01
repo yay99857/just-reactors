@@ -17,6 +17,8 @@ import com.justreactors.blockentity.ReactorRedstonePortBlockEntity;
 import com.justreactors.datagen.ModTags;
 import com.justreactors.reactor.ReactorMode;
 import com.justreactors.reactor.ReactorModerator;
+import com.justreactors.reactor.ReactorSimulation;
+import com.justreactors.reactor.ReactorStructure;
 import com.justreactors.reactor.RedstonePortMode;
 import com.justreactors.registry.ModBlocks;
 import com.justreactors.registry.ModFluids;
@@ -51,8 +53,10 @@ import net.neoforged.neoforge.event.RegisterGameTestsEvent;
 import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import net.neoforged.neoforge.transfer.energy.EnergyHandler;
+import net.neoforged.neoforge.transfer.item.ItemResource;
 import net.neoforged.neoforge.transfer.transaction.Transaction;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -72,6 +76,9 @@ public final class ReactorGameTests {
             new NamedTest("moderators_boost_output", ReactorGameTests::moderatorsBoostOutput, 100),
             new NamedTest("eject_waste_to_access_port", ReactorGameTests::ejectWasteToAccessPort, 40),
             new NamedTest("redstone_port_toggles_reactor", ReactorGameTests::redstonePortTogglesReactor, 40),
+            new NamedTest("redstone_port_resyncs_input", ReactorGameTests::redstonePortResyncsInput, 40),
+            new NamedTest("automation_slotless_io_respects_slots", ReactorGameTests::automationSlotlessIoRespectsSlots, 40),
+            new NamedTest("active_steam_respects_heat_budget", ReactorGameTests::activeSteamRespectsHeatBudget, 40),
             new NamedTest("assemble_5x5x5_checkerboard_reactor", ReactorGameTests::assemble5x5x5CheckerboardReactor, 100),
             new NamedTest("active_reactor_boils_water_to_steam", ReactorGameTests::activeReactorBoilsWaterToSteam, 100),
             new NamedTest("turbine_assembles_and_generates_fe", ReactorGameTests::turbineAssemblesAndGeneratesFe, 100),
@@ -320,6 +327,76 @@ public final class ReactorGameTests {
         helper.succeed();
     }
 
+    private static void redstonePortResyncsInput(GameTestHelper helper) {
+        BlockPos ctrlPos = build3x3x3(helper, 1, 1, 1);
+        ReactorControllerBlockEntity ctrl = helper.getBlockEntity(ctrlPos, ReactorControllerBlockEntity.class);
+        ReactorRedstonePortBlockEntity port = helper.getBlockEntity(
+                new BlockPos(2, 2, 3), ReactorRedstonePortBlockEntity.class);
+        ctrl.tryAssemble();
+        port.setMode(RedstonePortMode.TOGGLE_ON_SIGNAL);
+
+        BlockPos powerPos = new BlockPos(2, 2, 4);
+        helper.setBlock(powerPos, Blocks.REDSTONE_BLOCK);
+        port.resyncInput();
+        if (!ctrl.getSimulation().isActive()) {
+            helper.fail(Component.literal("Expected resync to activate reactor with a powered neighbor"));
+            return;
+        }
+
+        helper.setBlock(powerPos, Blocks.AIR);
+        port.resyncInput();
+        if (ctrl.getSimulation().isActive()) {
+            helper.fail(Component.literal("Expected resync to deactivate reactor after removing power"));
+            return;
+        }
+        helper.succeed();
+    }
+
+    private static void automationSlotlessIoRespectsSlots(GameTestHelper helper) {
+        build3x3x3(helper, 1, 1, 1);
+        ReactorAccessPortBlockEntity port = helper.getBlockEntity(
+                new BlockPos(1, 2, 2), ReactorAccessPortBlockEntity.class);
+        port.getInventory().setStackInSlot(ReactorAccessPortBlockEntity.SLOT_FUEL,
+                new ItemStack(ModItems.URANIUM_INGOT.get(), 4));
+
+        var portHandler = port.getItemHandler(null);
+        if (portHandler == null) {
+            helper.fail(Component.literal("Expected access port item capability"));
+            return;
+        }
+        try (Transaction tx = Transaction.openRoot()) {
+            int extracted = portHandler.extract(ItemResource.of(new ItemStack(ModItems.URANIUM_INGOT.get())), 1, tx);
+            if (extracted != 0) {
+                helper.fail(Component.literal("Slotless extraction must not pull fuel from the input slot"));
+                return;
+            }
+            tx.commit();
+        }
+
+        BlockPos reprocessorPos = new BlockPos(5, 2, 2);
+        helper.setBlock(reprocessorPos, ModBlocks.CYANITE_REPROCESSOR.get());
+        CyaniteReprocessorBlockEntity reprocessor = helper.getBlockEntity(
+                reprocessorPos, CyaniteReprocessorBlockEntity.class);
+        reprocessor.getInventory().setStackInSlot(CyaniteReprocessorBlockEntity.SLOT_INPUT,
+                new ItemStack(ModItems.CYANITE_INGOT.get(), 2));
+
+        var reprocessorHandler = reprocessor.getItemHandler(null);
+        if (reprocessorHandler == null) {
+            helper.fail(Component.literal("Expected reprocessor item capability"));
+            return;
+        }
+        try (Transaction tx = Transaction.openRoot()) {
+            int extracted = reprocessorHandler.extract(
+                    ItemResource.of(new ItemStack(ModItems.CYANITE_INGOT.get())), 1, tx);
+            if (extracted != 0) {
+                helper.fail(Component.literal("Slotless extraction must not pull cyanite from the input slot"));
+                return;
+            }
+            tx.commit();
+        }
+        helper.succeed();
+    }
+
     private static void assemble5x5x5CheckerboardReactor(GameTestHelper helper) {
         BlockPos smallCtrlPos = build3x3x3(helper, 1, 1, 1);
         // 5x5x5 at (1, 5, 1) with 4 checkerboard fuel columns (12 fuel rods) + Graphite moderators
@@ -404,6 +481,36 @@ public final class ReactorGameTests {
             }
             helper.succeed();
         });
+    }
+
+    private static void activeSteamRespectsHeatBudget(GameTestHelper helper) {
+        // A large active reactor used to ask for more steam than its casing heat could boil.
+        // Constructing the snapshot directly keeps this test independent of world size limits.
+        List<BlockPos> rods = new ArrayList<>(900);
+        for (int i = 0; i < 900; i++) rods.add(new BlockPos(i % 30, i / 30, 0));
+        ReactorStructure structure = new ReactorStructure(
+                BlockPos.ZERO, new BlockPos(31, 31, 31), BlockPos.ZERO,
+                900, 900, 600,
+                List.copyOf(rods), List.of(), List.of(), List.of(), List.of(), List.of(),
+                0.5, 0.5, 1.0, 0.8, 1.0);
+
+        ReactorSimulation simulation = new ReactorSimulation();
+        simulation.setMode(ReactorMode.ACTIVE);
+        simulation.setActive(true);
+        simulation.setFuelMb(0.0);
+        simulation.setFuelHeat(2_000.0);
+        simulation.setCasingHeat(2_000.0);
+
+        ReactorSimulation.TickOutput output = simulation.tick(
+                structure, 0.0, 0, 1_000_000, 1_000_000, 1.0, 1.0, 1.0);
+        double heatBudget = 2_000.0 - ReactorSimulation.BOILING_TEMP;
+        double steamHeat = output.steamProducedMb() * 0.04;
+        if (output.steamProducedMb() <= 0 || steamHeat > heatBudget + 1e-6) {
+            helper.fail(Component.literal("Steam production must stay within the casing heat budget: steam="
+                    + output.steamProducedMb() + " mB, heat=" + steamHeat + " > " + heatBudget));
+            return;
+        }
+        helper.succeed();
     }
 
     private static void turbineAssemblesAndGeneratesFe(GameTestHelper helper) {

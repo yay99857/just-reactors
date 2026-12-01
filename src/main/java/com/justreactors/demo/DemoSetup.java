@@ -264,7 +264,10 @@ public final class DemoSetup {
 
         if (level.getBlockEntity(turbineCtrlPos) instanceof TurbineControllerBlockEntity turbineCtrl) {
             turbineCtrl.tryAssemble();
-            turbineCtrl.getSteamTank().fillInternal(new FluidStack(ModFluids.STEAM_SOURCE.get(), 8_000));
+            // Fill the tank so the demo also spins up in a clean checkout without the optional
+            // Voltaic Dynamics loop (the GameTest must not depend on another mod being installed).
+            turbineCtrl.getSteamTank().fillInternal(new FluidStack(
+                    ModFluids.STEAM_SOURCE.get(), turbineCtrl.getSteamTank().getCapacity()));
             turbineCtrl.getSimulation().setRotorEnergy(120_000.0);
             turbineCtrl.setActive(true);
         }

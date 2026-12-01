@@ -58,6 +58,18 @@ public class ReactorAccessPortBlockEntity extends ReactorPartBlockEntity impleme
             if (slot != SLOT_WASTE) return 0;
             return super.extract(slot, resource, amount, transaction);
         }
+
+        // DelegatingResourceHandler forwards the slotless overloads straight to the wrapped handler,
+        // which would let pipes insert/extract from both slots. Keep the same slot restrictions here.
+        @Override
+        public int insert(ItemResource resource, int amount, TransactionContext transaction) {
+            return insert(SLOT_FUEL, resource, amount, transaction);
+        }
+
+        @Override
+        public int extract(ItemResource resource, int amount, TransactionContext transaction) {
+            return extract(SLOT_WASTE, resource, amount, transaction);
+        }
     };
 
     public ReactorAccessPortBlockEntity(BlockPos pos, BlockState state) {

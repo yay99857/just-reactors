@@ -122,11 +122,14 @@ public final class ReactorSimulation {
         } else if (mode == ReactorMode.ACTIVE) {
             if (casingHeat > BOILING_TEMP && availableWaterMb > 0 && maxSteamReceivableMb > 0) {
                 double boilableExcess = casingHeat - BOILING_TEMP;
-                double potentialSteam = boilableExcess
+                // The reactivity curve may ask for more steam than the available heat can boil.
+                // Cap by the thermodynamic limit so large reactors cannot create free steam.
+                double maxSteamByHeat = boilableExcess / STEAM_HEAT_PER_MB;
+                double potentialSteam = Math.min(maxSteamByHeat, boilableExcess
                         * 0.12
                         * Math.sqrt(Math.max(1.0, structure.fuelRodCount()))
                         * steamMultiplier
-                        * 10.0;
+                        * 10.0);
                 int desiredSteam = (int) Math.min(Integer.MAX_VALUE, Math.floor(potentialSteam));
                 steamProducedMb = Math.min(desiredSteam, Math.min(availableWaterMb, maxSteamReceivableMb));
                 if (steamProducedMb > 0) {

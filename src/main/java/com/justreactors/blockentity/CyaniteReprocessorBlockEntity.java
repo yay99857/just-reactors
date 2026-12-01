@@ -64,6 +64,18 @@ public class CyaniteReprocessorBlockEntity extends BlockEntity implements MenuPr
         public int extract(int slot, ItemResource resource, int amount, TransactionContext transaction) {
             return slot == SLOT_OUTPUT ? super.extract(slot, resource, amount, transaction) : 0;
         }
+
+        // DelegatingResourceHandler forwards the slotless overloads straight to the wrapped handler,
+        // which would let pipes extract the cyanite input. Route them through the restricted slots.
+        @Override
+        public int insert(ItemResource resource, int amount, TransactionContext transaction) {
+            return insert(SLOT_INPUT, resource, amount, transaction);
+        }
+
+        @Override
+        public int extract(ItemResource resource, int amount, TransactionContext transaction) {
+            return extract(SLOT_OUTPUT, resource, amount, transaction);
+        }
     };
 
     private final ReactorFluidTank waterTank = new ReactorFluidTank(8_000, stack -> stack.is(Fluids.WATER), this::setChanged);

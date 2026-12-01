@@ -268,22 +268,31 @@ public class TurbineControllerBlockEntity extends BlockEntity implements MenuPro
         if (level == null || level.isClientSide()) return false;
         TurbineValidator.Result result = TurbineValidator.validate(level, worldPosition);
         if (result instanceof TurbineValidator.Result.Valid valid) {
+            TurbineStructure next = valid.structure();
             boolean wasUnassembled = this.structure == null;
-            this.structure = valid.structure();
-            this.lastValidationError = null;
-            linkParts(valid.structure());
-            if (wasUnassembled || !trimApplied) {
-                MultiblockTrim.apply(level, valid.structure().min(), valid.structure().max(),
+            boolean changed = this.structure != null && !this.structure.equals(next);
+            if (changed) {
+                // A valid but different shape (added/replaced wall blocks, ports, blades...) must not keep
+                // stale casing trim, SPINNING states, or links from the previous structure.
+                unlinkParts();
+                MultiblockTrim.reset(level, this.structure.min(), this.structure.max(),
                         ModBlocks.TURBINE_CASING.get());
+                trimApplied = false;
+            }
+            this.structure = next;
+            this.lastValidationError = null;
+            linkParts(next);
+            if (wasUnassembled || changed || !trimApplied) {
+                MultiblockTrim.apply(level, next.min(), next.max(), ModBlocks.TURBINE_CASING.get());
                 trimApplied = true;
             }
-            com.justreactors.multiblock.AssembledMultiblocks.put(level, worldPosition, valid.structure().min(), valid.structure().max());
+            com.justreactors.multiblock.AssembledMultiblocks.put(level, worldPosition, next.min(), next.max());
             boolean shouldSpin = this.simulation.getRpm() > SPINNING_RPM_THRESHOLD;
-            if (wasUnassembled || shouldSpin != this.rotorMarkedSpinning) {
-                setRotorBlocksSpinning(level, valid.structure(), shouldSpin);
+            if (wasUnassembled || changed || shouldSpin != this.rotorMarkedSpinning) {
+                setRotorBlocksSpinning(level, next, shouldSpin);
                 this.rotorMarkedSpinning = shouldSpin;
             }
-            if (wasUnassembled) {
+            if (wasUnassembled || changed) {
                 syncClientRenderData(level, worldPosition, getBlockState());
             }
             return true;
