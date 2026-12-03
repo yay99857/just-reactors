@@ -19,6 +19,8 @@ import com.justreactors.compat.nbt.ValueInput;
 import com.justreactors.compat.nbt.ValueOutput;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.Objects;
+
 /**
  * Configurable redstone automation port for Just Reactors:
  * supports ON/OFF toggle, analog Control Rod control, and threshold-based comparator outputs.
@@ -31,6 +33,26 @@ public class ReactorRedstonePortBlockEntity extends ReactorPartBlockEntity imple
 
     public ReactorRedstonePortBlockEntity(BlockPos pos, BlockState state) {
         super(ModBlockEntities.REACTOR_REDSTONE_PORT.get(), pos, state);
+    }
+
+    @Override
+    public void setControllerPos(@Nullable BlockPos controllerPos) {
+        BlockPos previous = getControllerPos();
+        super.setControllerPos(controllerPos);
+        if (!Objects.equals(previous, controllerPos)) resyncInput();
+    }
+
+    /**
+     * Re-reads the current redstone level and forces it through the port. Used after placement and when
+     * the controller links the port, because a chunk load does not reliably send a neighbor update for an
+     * unchanged signal.
+     */
+    public void resyncInput() {
+        if (level == null || level.isClientSide()) return;
+        int signal = Math.max(0, Math.min(15, level.getBestNeighborSignal(worldPosition)));
+        lastInputSignal = -1;
+        onNeighborSignal(signal);
+        if (!mode.isOutput()) updatePoweredState(signal > 0);
     }
 
     public void onRedstoneChanged(boolean powered) {
@@ -188,6 +210,7 @@ public class ReactorRedstonePortBlockEntity extends ReactorPartBlockEntity imple
         ValueOutput output = new ValueOutput(tag, registries);
         output.putInt("Mode", mode.ordinal());
         output.putInt("Threshold", thresholdPercent);
+        output.putInt("LastInputSignal", lastInputSignal);
     }
 
     @Override
@@ -196,5 +219,6 @@ public class ReactorRedstonePortBlockEntity extends ReactorPartBlockEntity imple
         ValueInput input = new ValueInput(tag, registries);
         this.mode = RedstonePortMode.byOrdinal(input.getIntOr("Mode", 0));
         this.thresholdPercent = Math.max(0, Math.min(100, input.getIntOr("Threshold", 50)));
+        this.lastInputSignal = Math.max(-1, Math.min(15, input.getIntOr("LastInputSignal", 0)));
     }
 }

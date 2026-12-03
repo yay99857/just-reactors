@@ -17,6 +17,8 @@ import com.justreactors.blockentity.ReactorRedstonePortBlockEntity;
 import com.justreactors.datagen.ModTags;
 import com.justreactors.reactor.ReactorMode;
 import com.justreactors.reactor.ReactorModerator;
+import com.justreactors.reactor.ReactorSimulation;
+import com.justreactors.reactor.ReactorStructure;
 import com.justreactors.reactor.RedstonePortMode;
 import com.justreactors.registry.ModBlocks;
 import com.justreactors.registry.ModFluids;
@@ -51,6 +53,7 @@ import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.energy.IEnergyStorage;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.function.Consumer;
@@ -70,6 +73,8 @@ public final class ReactorGameTests {
             new NamedTest("moderators_boost_output", ReactorGameTests::moderatorsBoostOutput, 100),
             new NamedTest("eject_waste_to_access_port", ReactorGameTests::ejectWasteToAccessPort, 40),
             new NamedTest("redstone_port_toggles_reactor", ReactorGameTests::redstonePortTogglesReactor, 40),
+            new NamedTest("redstone_port_resyncs_input", ReactorGameTests::redstonePortResyncsInput, 40),
+            new NamedTest("active_steam_respects_heat_budget", ReactorGameTests::activeSteamRespectsHeatBudget, 40),
             new NamedTest("assemble_5x5x5_checkerboard_reactor", ReactorGameTests::assemble5x5x5CheckerboardReactor, 100),
             new NamedTest("active_reactor_boils_water_to_steam", ReactorGameTests::activeReactorBoilsWaterToSteam, 100),
             new NamedTest("turbine_assembles_and_generates_fe", ReactorGameTests::turbineAssemblesAndGeneratesFe, 100),
@@ -312,6 +317,55 @@ public final class ReactorGameTests {
         rsPort.onRedstoneChanged(false);
         if (ctrl.getSimulation().isActive()) {
             helper.fail(String.valueOf("Expected redstone signal OFF to deactivate reactor"));
+            return;
+        }
+        helper.succeed();
+    }
+
+    private static void redstonePortResyncsInput(GameTestHelper helper) {
+        BlockPos ctrlPos = build3x3x3(helper, 1, 1, 1);
+        ReactorControllerBlockEntity ctrl = (ReactorControllerBlockEntity) helper.getBlockEntity(ctrlPos);
+        ReactorRedstonePortBlockEntity port = (ReactorRedstonePortBlockEntity) helper.getBlockEntity(new BlockPos(2, 2, 3));
+        ctrl.tryAssemble();
+        port.setMode(RedstonePortMode.TOGGLE_ON_SIGNAL);
+
+        BlockPos powerPos = new BlockPos(2, 2, 4);
+        helper.setBlock(powerPos, Blocks.REDSTONE_BLOCK);
+        port.resyncInput();
+        if (!ctrl.getSimulation().isActive()) {
+            helper.fail("Expected resync to activate reactor with a powered neighbor");
+            return;
+        }
+        helper.setBlock(powerPos, Blocks.AIR);
+        port.resyncInput();
+        if (ctrl.getSimulation().isActive()) {
+            helper.fail("Expected resync to deactivate reactor after removing power");
+            return;
+        }
+        helper.succeed();
+    }
+
+    private static void activeSteamRespectsHeatBudget(GameTestHelper helper) {
+        List<BlockPos> rods = new ArrayList<>(900);
+        for (int i = 0; i < 900; i++) rods.add(new BlockPos(i % 30, i / 30, 0));
+        ReactorStructure structure = new ReactorStructure(
+                BlockPos.ZERO, new BlockPos(31, 31, 31), BlockPos.ZERO,
+                900, 900, 600,
+                List.copyOf(rods), List.of(), List.of(), List.of(), List.of(), List.of(),
+                0.5, 0.5, 1.0, 0.8, 1.0);
+        ReactorSimulation simulation = new ReactorSimulation();
+        simulation.setMode(ReactorMode.ACTIVE);
+        simulation.setActive(true);
+        simulation.setFuelMb(0.0);
+        simulation.setFuelHeat(2_000.0);
+        simulation.setCasingHeat(2_000.0);
+        ReactorSimulation.TickOutput output = simulation.tick(
+                structure, 0.0, 0, 1_000_000, 1_000_000, 1.0, 1.0, 1.0);
+        double heatBudget = 2_000.0 - ReactorSimulation.BOILING_TEMP;
+        double steamHeat = output.steamProducedMb() * 0.04;
+        if (output.steamProducedMb() <= 0 || steamHeat > heatBudget + 1e-6) {
+            helper.fail("Steam production must stay within the casing heat budget: steam="
+                    + output.steamProducedMb() + " mB, heat=" + steamHeat + " > " + heatBudget);
             return;
         }
         helper.succeed();

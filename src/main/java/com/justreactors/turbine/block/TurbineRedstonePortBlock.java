@@ -27,6 +27,14 @@ public class TurbineRedstonePortBlock extends TurbinePartBlock implements Entity
     }
 
     @Override
+    protected void onPlace(BlockState state, Level level, BlockPos pos, BlockState oldState, boolean movedByPiston) {
+        super.onPlace(state, level, pos, oldState, movedByPiston);
+        if (!level.isClientSide() && level.getBlockEntity(pos) instanceof TurbineRedstonePortBlockEntity port) {
+            port.resyncInput();
+        }
+    }
+
+    @Override
     protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
         builder.add(POWERED);
     }
